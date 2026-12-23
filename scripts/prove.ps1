@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     Deploys AzureAutoTagger into the subscription you are signed in to, proves it tags, and removes it again.
-    Prints PASS or FAIL for each check. Takes about 50 minutes.
+    Prints PASS or FAIL for each check. Takes 40 to 60 minutes.
 
 .DESCRIPTION
     What it does:
@@ -99,16 +99,18 @@ function ConvertTo-Utc($value) {
 
 function Test-UtcStamp([string]$text) { $text -cmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$' }
 
+function Get-DeployArguments([string]$name, [bool]$fromLink) {
+    # The az arguments for one deploy. Every "key=value" must sit right after --parameters.
+    $settings = @("resourceGroupName=$ResourceGroupName")
+    if (-not $fromLink -and $PackageUri) { $settings += "packageUri=$PackageUri" }
+    $source = if ($fromLink) { @('--template-uri', $TemplateUri) } else { @('--template-file', $templateFile) }
+    @('--name', $name, '--location', $Location) + $source + @('--parameters') + $settings + @('-o', 'json')
+}
+
 function Deploy([string]$name, [bool]$fromLink) {
-    $arguments = @('deployment', 'sub', 'create', '--name', $name, '--location', $Location, '-o', 'json',
-        '--parameters', "resourceGroupName=$ResourceGroupName")
-    if ($fromLink) { $arguments += @('--template-uri', $TemplateUri) }
-    else {
-        $arguments += @('--template-file', $templateFile)
-        if ($PackageUri) { $arguments += "packageUri=$PackageUri" }
-    }
+    $arguments = Get-DeployArguments $name $fromLink
     $started = [datetime]::UtcNow
-    $deployment = Invoke-Az @arguments
+    $deployment = Invoke-Az deployment sub create @arguments
     Say "deploy '$name' $($deployment.properties.provisioningState) in $([int]([datetime]::UtcNow - $started).TotalSeconds)s"
     $deployment
 }
@@ -130,6 +132,11 @@ $existingTopics = @(Invoke-Az eventgrid system-topic list --query "[?topicType==
 $foreignTopics = @($existingTopics | Where-Object { $_ -notmatch "/resourceGroups/$([regex]::Escape($ResourceGroupName))/" })
 if ($foreignTopics.Count -gt 0) {
     throw "This subscription already has an Event Grid system topic for itself: $($foreignTopics -join ', '). Azure allows one. See 'What the subscription needs first' in README.md."
+}
+
+$graphState = Invoke-AzText provider show --namespace Microsoft.ResourceGraph --query registrationState -o tsv
+if ($graphState -ne 'Registered') {
+    throw "Resource provider Microsoft.ResourceGraph is '$graphState'. Run: az provider register --namespace Microsoft.ResourceGraph"
 }
 
 $suffix = -join ((48..57) + (97..102) | Get-Random -Count 6 | ForEach-Object { [char]$_ })

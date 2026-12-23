@@ -96,7 +96,7 @@ Running the same deploy again is safe. It changes nothing that is already right.
 
 ### Prove it works
 
-This script deploys the tagger, makes two test storage accounts, checks every tag, deploys a second time, and removes everything it made. It prints PASS or FAIL for each check. It takes about 40 minutes. It needs PowerShell 7.4 or newer and the Azure CLI.
+This script deploys the tagger, makes two test storage accounts, checks every tag, deploys a second time, and removes everything it made. It prints PASS or FAIL for each check. It takes 40 to 60 minutes. It needs PowerShell 7.4 or newer and the Azure CLI.
 
 ```bash
 pwsh ./scripts/prove.ps1 -Location centralus
@@ -218,7 +218,13 @@ The exact type names are `IncludedTypes` in [TagRules.psm1](src/Modules/TagRules
 
 Two more things that are fine in most subscriptions:
 
-- **Resource providers.** `Microsoft.Web`, `Microsoft.Storage`, `Microsoft.EventGrid`, `Microsoft.ManagedIdentity`, `Microsoft.Insights` and `Microsoft.OperationalInsights` must be registered. Example: `az provider register --namespace Microsoft.EventGrid`.
+- **Resource providers.** Azure registers the providers named in the template during the deploy, as long as you hold Contributor or Owner. `Microsoft.ResourceGraph` is not in the template, because the tagger only asks it questions. So check that this prints `Registered`:
+
+  ```bash
+  az provider show --namespace Microsoft.ResourceGraph --query registrationState -o tsv
+  ```
+
+  If it does not: `az provider register --namespace Microsoft.ResourceGraph`.
 - **Storage that the app can reach.** Some company subscriptions have a policy that turns off public network access on every storage account. There, the function app cannot reach its own storage and the deploy fails at the code step with a 403 error. This build does not add a private network. Ask for an exception for the tagger's resource group, or use another subscription.
 
 ### What the deploy makes
@@ -313,6 +319,7 @@ On Flex Consumption the app does not download PowerShell modules for you. So the
 | Storage behind a private network | [Restrict your storage account to a virtual network](https://learn.microsoft.com/azure/azure-functions/configure-networking-how-to#restrict-your-storage-account-to-a-virtual-network) |
 | A template that deploys to a subscription | [Subscription deployments](https://learn.microsoft.com/azure/azure-resource-manager/templates/deploy-to-subscription) |
 | The button | [Deploy to Azure button](https://learn.microsoft.com/azure/azure-resource-manager/templates/deploy-to-azure-button) |
+| Which resource providers a deploy registers for you | [Azure resource providers and types](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-providers-and-types#register-resource-provider) |
 | Role assignments in a template | [Assign Azure roles using templates](https://learn.microsoft.com/azure/role-based-access-control/role-assignments-template) |
 | The 10-minute wait | [Troubleshoot Azure RBAC](https://learn.microsoft.com/azure/role-based-access-control/troubleshooting) |
 | Tag limits | [Tag limitations](https://learn.microsoft.com/azure/azure-resource-manager/management/tag-resources#limitations) |
