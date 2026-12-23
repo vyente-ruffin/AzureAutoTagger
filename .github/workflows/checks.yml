@@ -1,0 +1,29 @@
+name: checks
+
+# Every test runs here. A red check means: do not merge.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tests
+        shell: pwsh
+        run: ./scripts/run-tests.ps1
+
+      - name: Code package matches the source
+        shell: pwsh
+        run: ./scripts/check-package.ps1
+
+      - name: Template and code agree
+        shell: pwsh
+        run: ./scripts/check-template.ps1

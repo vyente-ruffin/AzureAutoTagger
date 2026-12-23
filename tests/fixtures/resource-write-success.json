@@ -1,0 +1,39 @@
+{
+  "subject": "/subscriptions/00000000-0000-0000-0000-000000000001/resourcegroups/rg-demo/providers/Microsoft.Storage/storageAccounts/stdemo001",
+  "eventType": "Microsoft.Resources.ResourceWriteSuccess",
+  "eventTime": "2026-12-22T18:04:07.6117357Z",
+  "id": "4db48cba-50a2-455a-93b4-de41a3b5b7f6",
+  "data": {
+    "authorization": {
+      "scope": "/subscriptions/00000000-0000-0000-0000-000000000001/resourcegroups/rg-demo/providers/Microsoft.Storage/storageAccounts/stdemo001",
+      "action": "Microsoft.Storage/storageAccounts/write",
+      "evidence": {
+        "role": "Contributor"
+      }
+    },
+    "claims": {
+      "aud": "https://management.core.windows.net/",
+      "appid": "0f1e2d3c-4b5a-6978-8695-a4b3c2d1e0f9",
+      "appidacr": "2",
+      "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/surname": "Example",
+      "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname": "Pat",
+      "name": "Pat Example",
+      "http://schemas.microsoft.com/identity/claims/objectidentifier": "11111111-2222-3333-4444-555555555555",
+      "http://schemas.microsoft.com/identity/claims/scope": "user_impersonation",
+      "http://schemas.microsoft.com/identity/claims/tenantid": "99999999-8888-7777-6666-555555555555",
+      "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "pat@example.com",
+      "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn": "pat@example.com",
+      "ver": "1.0"
+    },
+    "correlationId": "7c2d9c1e-0f0a-4a43-9d39-0e2c1f6f7a10",
+    "resourceProvider": "Microsoft.Storage",
+    "resourceUri": "/subscriptions/00000000-0000-0000-0000-000000000001/resourcegroups/rg-demo/providers/Microsoft.Storage/storageAccounts/stdemo001",
+    "operationName": "Microsoft.Storage/storageAccounts/write",
+    "status": "Succeeded",
+    "subscriptionId": "00000000-0000-0000-0000-000000000001",
+    "tenantId": "99999999-8888-7777-6666-555555555555"
+  },
+  "dataVersion": "2",
+  "metadataVersion": "1",
+  "topic": "/subscriptions/00000000-0000-0000-0000-000000000001"
+}
