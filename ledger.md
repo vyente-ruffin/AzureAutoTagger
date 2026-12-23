@@ -80,3 +80,12 @@
   - NOT PROVEN, first places to look if a full deploy fails: the code step runs right after the storage role assignments, which can take minutes to work (possible 403 on a first deploy); the event hookup is made right after the code step, with no wait.
   - Lab left clean: both resource groups, every role assignment and the deployment records made for these checks are removed.
 - **Where:** Lab subscription, central US. Nothing from these checks is left there.
+
+### 2026-12-22
+- **Change:** Three more checks, run just before the branch went to GitHub.
+- **Why:** The entry above lists the timer query as PASS, but that run used the query text from before the `master` database line was added. The refusal paths of two scripts had also never run.
+- **How:**
+  - PASS: The timer's query as it ships now (with the `master` line), run against the lab's Resource Graph: 1 second, 21 rows for 24 hours, same five columns. With a 14-day window and a page size of 5 it returned a "next page" token.
+  - PASS: 7 of 7 runs of `scripts/uninstall.ps1` and `scripts/prove.ps1` against a stand-in for the Azure CLI that changes nothing and records every call. Uninstall refused a group that holds another resource and a group not marked as the tagger's, with no delete call made. The proof refused to start when its group already existed and when the subscription already had a system topic, with nothing created.
+  - PASS: Every version of every file in this branch's commits was searched for private details (subscription, tenant and app IDs, names, addresses). None found. The only IDs are made-up test values, Microsoft's public role IDs, and the IDs inside Microsoft's icon files.
+- **Where:** Lab subscription (read-only query); a scratch folder for the stand-in CLI. No file in the repo changed.
