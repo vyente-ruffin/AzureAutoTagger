@@ -45,8 +45,8 @@ $results = [System.Collections.Generic.List[object]]::new()
 
 function Say([string]$text) { Write-Host ("{0:HH:mm:ss}Z  {1}" -f [datetime]::UtcNow, $text) }
 
-function Invoke-Az {
-    # Runs an az command. Returns its JSON output as objects. On failure, throws with az's own error text.
+function Invoke-AzText {
+    # Runs an az command and returns its output as text. On failure, throws with az's own error text.
     $errorFile = [IO.Path]::GetTempFileName()
     try {
         $output = az @args 2>$errorFile
@@ -55,7 +55,13 @@ function Invoke-Az {
         }
     }
     finally { Remove-Item $errorFile -ErrorAction SilentlyContinue }
-    if ($output) { $output | ConvertFrom-Json } else { $null }
+    ($output -join "`n")
+}
+
+function Invoke-Az {
+    # Same, with the JSON output turned into objects.
+    $text = Invoke-AzText @args
+    if ($text) { $text | ConvertFrom-Json } else { $null }
 }
 
 function Add-Result([string]$check, [bool]$passed, [string]$detail) {
@@ -64,9 +70,15 @@ function Add-Result([string]$check, [bool]$passed, [string]$detail) {
 }
 
 function Get-Tags([string]$resourceId) {
-    $tags = Invoke-Az resource show --ids $resourceId --query tags -o json
+    # Reads tags as plain text. ConvertFrom-Json would turn "2026-12-22T18:04:00Z" into a date
+    # object, and the proof must see the exact text the tagger wrote.
+    $text = Invoke-AzText resource show --ids $resourceId --query tags -o json
     $table = @{}
-    if ($tags) { foreach ($p in $tags.PSObject.Properties) { $table[$p.Name] = [string]$p.Value } }
+    if ($text -and $text.Trim() -ne 'null') {
+        $document = [System.Text.Json.JsonDocument]::Parse($text)
+        try { foreach ($tag in $document.RootElement.EnumerateObject()) { $table[$tag.Name] = $tag.Value.GetString() } }
+        finally { $document.Dispose() }
+    }
     $table
 }
 
@@ -80,9 +92,12 @@ function Wait-ForTags([string]$resourceId, [scriptblock]$until, [int]$minutes) {
     $tags
 }
 
-function ConvertTo-Utc([string]$text) {
-    [datetimeoffset]::Parse($text, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal).UtcDateTime
+function ConvertTo-Utc($value) {
+    if ($value -is [datetime]) { return $value.ToUniversalTime() }
+    [datetimeoffset]::Parse([string]$value, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal).UtcDateTime
 }
+
+function Test-UtcStamp([string]$text) { $text -cmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$' }
 
 function Deploy([string]$name, [bool]$fromLink) {
     $arguments = @('deployment', 'sub', 'create', '--name', $name, '--location', $Location, '-o', 'json',
@@ -136,11 +151,16 @@ try {
     $functionApp = $outputs.functionAppName.value
     $identityClientId = $outputs.identityClientId.value
     Say "function app: $functionApp   package: $($outputs.packageUri.value)"
-    $functions = @(Invoke-Az functionapp function list --resource-group $ResourceGroupName --name $functionApp --query '[].name' -o json | ForEach-Object { ($_ -split '/')[-1] })
-    Add-Result '   both functions are in the app' (($functions -contains 'AutoTagger') -and ($functions -contains 'CreatedTagger')) "found: $($functions -join ', ')"
-
     Say "waiting $SettleMinutes minutes for the new role assignments to work"
     Start-Sleep -Seconds ($SettleMinutes * 60)
+
+    $functions = @()
+    foreach ($try in 1..5) {
+        $functions = @(Invoke-Az functionapp function list --resource-group $ResourceGroupName --name $functionApp --query '[].name' -o json | ForEach-Object { ($_ -split '/')[-1] })
+        if (($functions -contains 'AutoTagger') -and ($functions -contains 'CreatedTagger')) { break }
+        Start-Sleep -Seconds 30
+    }
+    Add-Result '   both functions are in the app' (($functions -contains 'AutoTagger') -and ($functions -contains 'CreatedTagger')) "found: $($functions -join ', ')"
 
     # ---------- check 1: a new resource gets all four tags ----------
     $after = Invoke-Az storage account create --name $afterName --resource-group $testGroup --location $Location `
@@ -153,9 +173,13 @@ try {
     if ($missing.Count -gt 0) {
         Add-Result '1  new resource gets four tags' $false "missing: $($missing -join ', ')"
     }
+    elseif (-not (Test-UtcStamp $tags.CreatedOn)) {
+        Add-Result '1  new resource gets four tags' $false "CreatedOn is not a UTC time like 2026-12-22T18:04:00Z: $($tags.CreatedOn)"
+    }
     else {
         $createdOff = [math]::Abs(((ConvertTo-Utc $tags.CreatedOn) - $afterMade).TotalMinutes)
-        $ok = ($tags.CreatedBy -eq $expectedCreator) -and ($tags.LastModifiedBy -eq $expectedModifier) -and ($createdOff -le 2) -and ($tags.keep -eq 'me')
+        $ok = ($tags.CreatedBy -eq $expectedCreator) -and ($tags.LastModifiedBy -eq $expectedModifier) -and ($createdOff -le 2) -and ($tags.keep -eq 'me') -and
+            (Test-UtcStamp $tags.CreatedOn) -and (Test-UtcStamp $tags.LastModifiedOn)
         Add-Result '1  new resource gets four tags' $ok "CreatedBy=$($tags.CreatedBy) CreatedOn=$($tags.CreatedOn) LastModifiedBy=$($tags.LastModifiedBy) LastModifiedOn=$($tags.LastModifiedOn) keep=$($tags.keep) (expected CreatedBy=$expectedCreator, LastModifiedBy=$expectedModifier)"
     }
 

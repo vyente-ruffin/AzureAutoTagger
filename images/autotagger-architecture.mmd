@@ -1,0 +1,37 @@
+%% AzureAutoTagger: how a resource gets its tags (the facts behind autotagger-architecture.svg)
+%% Solid = event or tag write. Dotted = deploy, sign-in, logs.
+%% Numbers 1-3 = steps of one resource change. Letters A-B = steps of the 5-minute run.
+flowchart LR
+  you["You<br/>Deploy to Azure button, or one az command"]
+  gh["GitHub repo<br/>azuredeploy.json (one template)<br/>released-package.zip (the code)"]
+
+  subgraph sub["Your Azure subscription"]
+    any["Any resource<br/>you make or change it"]
+    rgraph["Azure Resource Graph<br/>change records:<br/>what was created, by whom, when"]
+    tags["Tags on the resource<br/>CreatedBy, CreatedOn<br/>LastModifiedBy, LastModifiedOn"]
+
+    subgraph rg["Resource group rg-autotagger (made by the deploy)"]
+      eg["Event Grid system topic<br/>hears every successful write<br/>leaves out the tagger's own tag writes"]
+      subgraph func["Function app (Flex Consumption, PowerShell 7.6)"]
+        auto["AutoTagger<br/>runs on each event"]
+        crt["CreatedTagger<br/>runs every 5 minutes"]
+      end
+      mi["Managed identity<br/>Reader + Tag Contributor<br/>on the subscription"]
+      stor["Storage account<br/>code package and app state<br/>no keys, identity only"]
+      appi["Application Insights<br/>run logs, kept in a<br/>Log Analytics workspace"]
+    end
+  end
+
+  you -.->|"one deploy"| sub
+  gh -.->|"one deploy"| sub
+
+  any -->|"1"| eg
+  eg -->|"2"| auto
+  auto -->|"3: LastModifiedBy, LastModifiedOn"| tags
+
+  crt -->|"A: asks what was made in the last 24 hours"| rgraph
+  crt -->|"B: CreatedBy, CreatedOn (only if missing)"| tags
+
+  func -.->|"signs in as"| mi
+  func -.->|"logs"| appi
+  func -.->|"code"| stor
