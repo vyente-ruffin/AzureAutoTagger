@@ -1,0 +1,10 @@
+{
+  "bindings": [
+    {
+      "type": "timerTrigger",
+      "name": "Timer",
+      "direction": "in",
+      "schedule": "0 */5 * * * *"
+    }
+  ]
+}

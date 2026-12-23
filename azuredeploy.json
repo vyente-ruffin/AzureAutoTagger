@@ -1,97 +1,507 @@
 {
-    "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
-    "contentVersion": "1.0.0.0",
-    "parameters": {
-        "resourceGroupName": {
-            "type": "string",
-            "metadata": {
-                "description": "description"
-            },
-            "defaultValue": "rg-autotagger"
-        }
+  "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+  "contentVersion": "2.0.0.0",
+  "metadata": {
+    "description": "AzureAutoTagger. One deploy at subscription scope makes everything the tagger needs."
+  },
+  "parameters": {
+    "resourceGroupName": {
+      "type": "string",
+      "defaultValue": "rg-autotagger",
+      "metadata": {
+        "description": "Resource group that holds the tagger. It is made if it does not exist."
+      }
     },
-    "functions": [],
-    "variables": {},
-    "resources": [
-        {
-            "name": "[parameters('resourceGroupName')]",
-            "type": "Microsoft.Resources/resourceGroups",
-            "apiVersion": "2019-10-01",
-            "location": "[deployment().location]",
-            "dependsOn": [
-            ],
-            "tags": {
-                "Application": "AzureAutoTagger",
-                "ApplicationUrl": "https://github.com/david-ruffin/AzureAutoTagger"
-            }
-        },
-        {
-            "name": "eventgridfunctionapp",
-            "type": "Microsoft.Resources/deployments",
-            "apiVersion": "2020-06-01",
-            "resourceGroup": "[parameters('resourceGroupName')]",
-            "dependsOn": [
-                "[resourceId('Microsoft.Resources/resourceGroups', parameters('resourceGroupName'))]"
-            ],
-            "properties": {
-                "mode": "Incremental",
-                "templateLink": {
-                    "uri": "https://raw.githubusercontent.com/david-ruffin/AzureAutoTagger/main/eventgridfunction.json",
-                    "contentVersion": "1.0.0.0"
-                },
-                "parameters": {
-                }
-            }
-        },
-        {
-            "name": "rbac-reader",
-            "type": "Microsoft.Resources/deployments",
-            "apiVersion": "2020-06-01",
-            "location": "[deployment().location]",
-            "dependsOn": [
-                "eventgridfunctionapp"
-            ],
-            "properties": {
-                "mode": "Incremental",
-                "templateLink": {
-                    "uri": "https://raw.githubusercontent.com/david-ruffin/AzureAutoTagger/main/rbac.json",
-                    "contentVersion": "1.0.0.0"
-                },
-                "parameters": {
-                    "roleDefinitionId": {
-                        "value": "acdd72a7-3385-48ef-bd42-f606fba81ae7"
-                    },
-                    "principalId": {
-                        "value": "[reference('eventgridfunctionapp').outputs.managedIdentityPrincipalId.value]"
-                    }
-                }
-            }
-        },
-        {
-            "name": "rbac-tagcontributor",
-            "type": "Microsoft.Resources/deployments",
-            "apiVersion": "2020-06-01",
-            "location": "[deployment().location]",
-            "dependsOn":[
-                "eventgridfunctionapp"
-            ],
-            "properties": {
-                "mode": "Incremental",
-                "templateLink": {
-                    "uri": "https://raw.githubusercontent.com/david-ruffin/AzureAutoTagger/main/rbac.json",
-                    "contentVersion": "1.0.0.0"
-                },
-                "parameters": {
-                    "roleDefinitionId": {
-                        "value": "4a9ae827-6dc8-4573-8ac7-8239d42aa03f"
-                    },
-                    "principalId": {
-                        "value": "[reference('eventgridfunctionapp').outputs.managedIdentityPrincipalId.value]"
-                    }
-                }
-            }
-        }
-    ],
-    "outputs": {
+    "location": {
+      "type": "string",
+      "defaultValue": "[deployment().location]",
+      "metadata": {
+        "description": "Azure region for the tagger. It must offer Flex Consumption."
+      }
+    },
+    "packageUri": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Link to released-package.zip. Leave empty to use the zip that sits next to this template."
+      }
     }
+  },
+  "variables": {
+    "suffix": "[uniqueString(subscription().subscriptionId, parameters('resourceGroupName'))]",
+    "identityName": "[concat('id-autotagger-', variables('suffix'))]",
+    "identityId": "[concat(subscription().id, '/resourceGroups/', parameters('resourceGroupName'), '/providers/Microsoft.ManagedIdentity/userAssignedIdentities/', variables('identityName'))]",
+    "fallbackPackageUri": "https://raw.githubusercontent.com/vyente-ruffin/AzureAutoTagger/main/released-package.zip",
+    "siblingPackageUri": "[if(contains(deployment().properties, 'templateLink'), if(contains(deployment().properties.templateLink, 'uri'), uri(deployment().properties.templateLink.uri, 'released-package.zip'), variables('fallbackPackageUri')), variables('fallbackPackageUri'))]",
+    "packageUri": "[if(empty(parameters('packageUri')), variables('siblingPackageUri'), parameters('packageUri'))]",
+    "readerRoleId": "acdd72a7-3385-48ef-bd42-f606fba81ae7",
+    "tagContributorRoleId": "4a9ae827-6dc8-4573-8ac7-8239d42aa03f",
+    "readerAssignmentName": "[guid(subscription().id, variables('identityId'), variables('readerRoleId'))]",
+    "tagContributorAssignmentName": "[guid(subscription().id, variables('identityId'), variables('tagContributorRoleId'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Resources/resourceGroups",
+      "apiVersion": "2022-09-01",
+      "name": "[parameters('resourceGroupName')]",
+      "location": "[parameters('location')]",
+      "tags": {
+        "Application": "AzureAutoTagger"
+      }
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2022-09-01",
+      "name": "autotagger-identity",
+      "resourceGroup": "[parameters('resourceGroupName')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/resourceGroups', parameters('resourceGroupName'))]"
+      ],
+      "properties": {
+        "mode": "Incremental",
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "parameters": {
+          "identityName": {
+            "value": "[variables('identityName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "identityName": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2023-01-31",
+              "name": "[parameters('identityName')]",
+              "location": "[parameters('location')]"
+            }
+          ],
+          "outputs": {
+            "principalId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identityName')), '2023-01-31').principalId]"
+            },
+            "clientId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identityName')), '2023-01-31').clientId]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "name": "[variables('readerAssignmentName')]",
+      "dependsOn": [
+        "autotagger-identity"
+      ],
+      "properties": {
+        "description": "AzureAutoTagger reads resources and change records.",
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('readerRoleId'))]",
+        "principalId": "[reference('autotagger-identity').outputs.principalId.value]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "name": "[variables('tagContributorAssignmentName')]",
+      "dependsOn": [
+        "autotagger-identity"
+      ],
+      "properties": {
+        "description": "AzureAutoTagger writes tags.",
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('tagContributorRoleId'))]",
+        "principalId": "[reference('autotagger-identity').outputs.principalId.value]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2022-09-01",
+      "name": "autotagger-app",
+      "resourceGroup": "[parameters('resourceGroupName')]",
+      "dependsOn": [
+        "autotagger-identity",
+        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', variables('readerAssignmentName'))]",
+        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', variables('tagContributorAssignmentName'))]"
+      ],
+      "properties": {
+        "mode": "Incremental",
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "suffix": {
+            "value": "[variables('suffix')]"
+          },
+          "identityName": {
+            "value": "[variables('identityName')]"
+          },
+          "principalId": {
+            "value": "[reference('autotagger-identity').outputs.principalId.value]"
+          },
+          "clientId": {
+            "value": "[reference('autotagger-identity').outputs.clientId.value]"
+          },
+          "packageUri": {
+            "value": "[variables('packageUri')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "suffix": {
+              "type": "string"
+            },
+            "identityName": {
+              "type": "string"
+            },
+            "principalId": {
+              "type": "string"
+            },
+            "clientId": {
+              "type": "string"
+            },
+            "packageUri": {
+              "type": "string"
+            }
+          },
+          "variables": {
+            "identityId": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('identityName'))]",
+            "storageName": "[concat('sttag', parameters('suffix'))]",
+            "storageId": "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]",
+            "containerName": "app-package",
+            "workspaceName": "[concat('log-autotagger-', parameters('suffix'))]",
+            "appInsightsName": "[concat('appi-autotagger-', parameters('suffix'))]",
+            "planName": "[concat('plan-autotagger-', parameters('suffix'))]",
+            "functionAppName": "[concat('func-autotagger-', parameters('suffix'))]",
+            "topicName": "[concat('evgt-autotagger-', parameters('suffix'))]",
+            "eventSubscriptionName": "evgs-autotagger",
+            "storageRoleIds": [
+              "b7e6dc6d-f1e8-4753-8033-0f276bb0955b",
+              "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3",
+              "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+            ],
+            "skippedOperations": [
+              "Microsoft.Resources/tags/write",
+              "Microsoft.EventGrid/eventSubscriptions/write",
+              "Microsoft.EventGrid/systemTopics/write",
+              "Microsoft.HybridCompute/machines/write",
+              "Microsoft.HybridCompute/machines/extensions/write",
+              "Microsoft.Maintenance/configurationAssignments/write",
+              "Microsoft.Maintenance/updates/write",
+              "Microsoft.GuestConfiguration/guestConfigurationAssignments/write",
+              "Microsoft.GuestConfiguration/configurationassignments/write",
+              "Microsoft.PolicyInsights/policyStates/write",
+              "Microsoft.PolicyInsights/attestations/write",
+              "Microsoft.Compute/virtualMachines/extensions/write",
+              "Microsoft.Compute/virtualMachines/installPatches/action",
+              "Microsoft.Compute/virtualMachines/assessPatches/action",
+              "Microsoft.Compute/virtualMachines/updateState/write",
+              "Microsoft.Compute/restorePointCollections/restorePoints/write",
+              "Microsoft.RecoveryServices/backup/write"
+            ]
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Storage/storageAccounts",
+              "apiVersion": "2023-05-01",
+              "name": "[variables('storageName')]",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "Standard_LRS"
+              },
+              "kind": "StorageV2",
+              "properties": {
+                "allowSharedKeyAccess": false,
+                "allowBlobPublicAccess": false,
+                "minimumTlsVersion": "TLS1_2",
+                "supportsHttpsTrafficOnly": true
+              }
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+              "apiVersion": "2023-05-01",
+              "name": "[concat(variables('storageName'), '/default/', variables('containerName'))]",
+              "dependsOn": [
+                "[variables('storageId')]"
+              ],
+              "properties": {
+                "publicAccess": "None"
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[concat('Microsoft.Storage/storageAccounts/', variables('storageName'))]",
+              "name": "[guid(variables('storageId'), variables('identityId'), variables('storageRoleIds')[copyIndex()])]",
+              "copy": {
+                "name": "storageRoles",
+                "count": "[length(variables('storageRoleIds'))]"
+              },
+              "dependsOn": [
+                "[variables('storageId')]"
+              ],
+              "properties": {
+                "description": "AzureAutoTagger function app reaches its own storage with its identity.",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageRoleIds')[copyIndex()])]",
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal"
+              }
+            },
+            {
+              "type": "Microsoft.OperationalInsights/workspaces",
+              "apiVersion": "2023-09-01",
+              "name": "[variables('workspaceName')]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "sku": {
+                  "name": "PerGB2018"
+                },
+                "retentionInDays": 30
+              }
+            },
+            {
+              "type": "Microsoft.Insights/components",
+              "apiVersion": "2020-02-02",
+              "name": "[variables('appInsightsName')]",
+              "location": "[parameters('location')]",
+              "kind": "web",
+              "dependsOn": [
+                "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspaceName'))]"
+              ],
+              "properties": {
+                "Application_Type": "web",
+                "WorkspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', variables('workspaceName'))]"
+              }
+            },
+            {
+              "type": "Microsoft.Web/serverfarms",
+              "apiVersion": "2024-04-01",
+              "name": "[variables('planName')]",
+              "location": "[parameters('location')]",
+              "kind": "functionapp",
+              "sku": {
+                "tier": "FlexConsumption",
+                "name": "FC1"
+              },
+              "properties": {
+                "reserved": true
+              }
+            },
+            {
+              "type": "Microsoft.Web/sites",
+              "apiVersion": "2024-04-01",
+              "name": "[variables('functionAppName')]",
+              "location": "[parameters('location')]",
+              "kind": "functionapp,linux",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[variables('identityId')]": {}
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
+                "[resourceId('Microsoft.Insights/components', variables('appInsightsName'))]",
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('storageName'), 'default', variables('containerName'))]",
+                "storageRoles"
+              ],
+              "properties": {
+                "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', variables('planName'))]",
+                "httpsOnly": true,
+                "functionAppConfig": {
+                  "deployment": {
+                    "storage": {
+                      "type": "blobContainer",
+                      "value": "[concat(reference(variables('storageId'), '2023-05-01').primaryEndpoints.blob, variables('containerName'))]",
+                      "authentication": {
+                        "type": "UserAssignedIdentity",
+                        "userAssignedIdentityResourceId": "[variables('identityId')]"
+                      }
+                    }
+                  },
+                  "scaleAndConcurrency": {
+                    "maximumInstanceCount": 40,
+                    "instanceMemoryMB": 2048
+                  },
+                  "runtime": {
+                    "name": "powershell",
+                    "version": "7.6"
+                  }
+                },
+                "siteConfig": {
+                  "minTlsVersion": "1.2",
+                  "appSettings": [
+                    {
+                      "name": "AzureWebJobsStorage__accountName",
+                      "value": "[variables('storageName')]"
+                    },
+                    {
+                      "name": "AzureWebJobsStorage__credential",
+                      "value": "managedidentity"
+                    },
+                    {
+                      "name": "AzureWebJobsStorage__clientId",
+                      "value": "[parameters('clientId')]"
+                    },
+                    {
+                      "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
+                      "value": "[reference(resourceId('Microsoft.Insights/components', variables('appInsightsName')), '2020-02-02').ConnectionString]"
+                    },
+                    {
+                      "name": "AZURE_CLIENT_ID",
+                      "value": "[parameters('clientId')]"
+                    },
+                    {
+                      "name": "TAGGER_SUBSCRIPTION_ID",
+                      "value": "[subscription().subscriptionId]"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "Microsoft.Web/sites/extensions",
+              "apiVersion": "2022-09-01",
+              "name": "[concat(variables('functionAppName'), '/onedeploy')]",
+              "dependsOn": [
+                "[resourceId('Microsoft.Web/sites', variables('functionAppName'))]"
+              ],
+              "properties": {
+                "packageUri": "[parameters('packageUri')]",
+                "remoteBuild": false
+              }
+            },
+            {
+              "type": "Microsoft.EventGrid/systemTopics",
+              "apiVersion": "2022-06-15",
+              "name": "[variables('topicName')]",
+              "location": "global",
+              "properties": {
+                "source": "[subscription().id]",
+                "topicType": "Microsoft.Resources.Subscriptions"
+              }
+            },
+            {
+              "type": "Microsoft.EventGrid/systemTopics/eventSubscriptions",
+              "apiVersion": "2022-06-15",
+              "name": "[concat(variables('topicName'), '/', variables('eventSubscriptionName'))]",
+              "dependsOn": [
+                "[resourceId('Microsoft.EventGrid/systemTopics', variables('topicName'))]",
+                "[resourceId('Microsoft.Web/sites/extensions', variables('functionAppName'), 'onedeploy')]"
+              ],
+              "properties": {
+                "eventDeliverySchema": "EventGridSchema",
+                "destination": {
+                  "endpointType": "AzureFunction",
+                  "properties": {
+                    "resourceId": "[concat(resourceId('Microsoft.Web/sites', variables('functionAppName')), '/functions/AutoTagger')]",
+                    "maxEventsPerBatch": 1,
+                    "preferredBatchSizeInKilobytes": 64
+                  }
+                },
+                "filter": {
+                  "includedEventTypes": [
+                    "Microsoft.Resources.ResourceWriteSuccess"
+                  ],
+                  "advancedFilters": [
+                    {
+                      "operatorType": "StringNotIn",
+                      "key": "data.claims.appid",
+                      "values": [
+                        "[parameters('clientId')]"
+                      ]
+                    },
+                    {
+                      "operatorType": "StringNotIn",
+                      "key": "data.operationName",
+                      "values": "[variables('skippedOperations')]"
+                    }
+                  ]
+                },
+                "retryPolicy": {
+                  "maxDeliveryAttempts": 30,
+                  "eventTimeToLiveInMinutes": 60
+                }
+              }
+            }
+          ],
+          "outputs": {
+            "functionAppName": {
+              "type": "string",
+              "value": "[variables('functionAppName')]"
+            },
+            "storageAccountName": {
+              "type": "string",
+              "value": "[variables('storageName')]"
+            },
+            "appInsightsName": {
+              "type": "string",
+              "value": "[variables('appInsightsName')]"
+            },
+            "eventTopicName": {
+              "type": "string",
+              "value": "[variables('topicName')]"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "resourceGroupName": {
+      "type": "string",
+      "value": "[parameters('resourceGroupName')]"
+    },
+    "functionAppName": {
+      "type": "string",
+      "value": "[reference('autotagger-app').outputs.functionAppName.value]"
+    },
+    "appInsightsName": {
+      "type": "string",
+      "value": "[reference('autotagger-app').outputs.appInsightsName.value]"
+    },
+    "identityName": {
+      "type": "string",
+      "value": "[variables('identityName')]"
+    },
+    "identityClientId": {
+      "type": "string",
+      "value": "[reference('autotagger-identity').outputs.clientId.value]"
+    },
+    "packageUri": {
+      "type": "string",
+      "value": "[variables('packageUri')]"
+    },
+    "roleAssignmentsToRemoveOnUninstall": {
+      "type": "array",
+      "value": [
+        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', variables('readerAssignmentName'))]",
+        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', variables('tagContributorAssignmentName'))]"
+      ]
+    }
+  }
 }
