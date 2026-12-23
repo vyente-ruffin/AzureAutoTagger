@@ -89,6 +89,15 @@ Describe 'AutoTagger (runs on a "resource changed" event)' {
             $second['LastModifiedOn'] | Should -Be '2026-12-22T18:04:07Z'
             $second.Count | Should -Be 2
         }
+
+        It 'I should see one tag write, not two' {
+            $sameEvent = New-TestEvent -EventTime '2026-12-22T18:04:07.6117357Z'
+
+            Send-TestEvent $sameEvent
+            Send-TestEvent $sameEvent
+
+            $FakeAzure.Writes.Count | Should -Be 1
+        }
     }
 
     Context 'PASS check 6: when an older event arrives after a newer one' {
@@ -118,16 +127,12 @@ Describe 'AutoTagger (runs on a "resource changed" event)' {
             (Get-FakeTags $StorageId)['LastModifiedBy'] | Should -Be 'Pat Example'
         }
 
-        It 'I should see the tags for caller type <_>' -ForEach @('User', 'ServicePrincipal', 'ManagedIdentity') {
+        # "principalType" describes the role assignment that allowed the change, not the caller.
+        # A person whose access comes through a group shows up as 'Group'.
+        It 'I should see the tags when the access came through a <_>' -ForEach @('User', 'ServicePrincipal', 'ManagedIdentity', 'Group') {
             Send-TestEvent (New-TestEvent -CallerType $_)
 
             (Get-FakeTags $StorageId)['LastModifiedBy'] | Should -Be 'Pat Example'
-        }
-
-        It 'I should see no tags for a caller type that is not a person, an app or a managed identity' {
-            Send-TestEvent (New-TestEvent -CallerType 'Group')
-
-            (Get-FakeTags $StorageId).Count | Should -Be 0
         }
     }
 
@@ -160,6 +165,40 @@ Describe 'AutoTagger (runs on a "resource changed" event)' {
             Send-TestEvent (New-TestEvent -ResourceId $database -Operation 'Microsoft.Sql/servers/databases/write')
 
             (Get-FakeTags $database)['LastModifiedBy'] | Should -Be 'Pat Example'
+        }
+    }
+
+    Context 'When the resource is a SQL server''s master database (Azure allows no tags on it)' {
+        It 'I should see nothing tagged and nothing failed' {
+            $master = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-demo/providers/Microsoft.Sql/servers/sql1/databases/master'
+
+            { Send-TestEvent (New-TestEvent -ResourceId $master -Operation 'Microsoft.Sql/servers/databases/write') } | Should -Not -Throw
+
+            $FakeAzure.Writes.Count | Should -Be 0
+            $FakeAzure.Reads.Count | Should -Be 0
+        }
+    }
+
+    Context 'When the resource already has a tag named Keys or Count' {
+        It 'I should still see an older event lose to the newer change' {
+            Set-FakeTags $StorageId @{ Keys = 'x'; LastModifiedBy = 'Newer Person'; LastModifiedOn = '2027-01-01T00:00:00Z' }
+
+            Send-TestEvent (New-TestEvent -Name 'Older Person' -EventTime '2026-12-22T18:04:07Z')
+
+            $tags = Get-FakeTags $StorageId
+            $tags['LastModifiedBy'] | Should -Be 'Newer Person'
+            $tags['LastModifiedOn'] | Should -Be '2027-01-01T00:00:00Z'
+            $tags['Keys'] | Should -Be 'x'
+        }
+
+        It 'I should still see the tags when a tag is named <_>' -ForEach @('Count', 'count', 'Keys', 'Values') {
+            Set-FakeTags $StorageId @{ $_ = '7' }
+
+            Send-TestEvent (New-TestEvent)
+
+            $tags = Get-FakeTags $StorageId
+            $tags['LastModifiedBy'] | Should -Be 'Pat Example'
+            $tags[$_] | Should -Be '7'
         }
     }
 

@@ -63,6 +63,9 @@ try {
         if ($versions.Count -ne 1 -or $versions[0] -ne $modules[$name]) {
             $problems.Add("Module $name should be version $($modules[$name]); the zip has: $($versions -join ', ')")
         }
+        elseif (-not $entries.ContainsKey("Modules/$name/$($modules[$name])/$name.psd1")) {
+            $problems.Add("Module $name is in the zip without its manifest ($name.psd1), so PowerShell cannot load it.")
+        }
     }
 
     # 4. The zip is laid out the way Azure Functions needs it.

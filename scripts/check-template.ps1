@@ -69,12 +69,19 @@ else {
         $problems.Add("The event hookup points at function '$($Matches[1])', but src/$($Matches[1])/function.json does not exist.")
     }
     $filters = @($hookups[0]['properties']['filter']['advancedFilters'])
-    $operationFilter = @($filters | Where-Object { $_['key'] -eq 'data.operationName' })
-    if ($operationFilter.Count -ne 1 -or "$($operationFilter[0]['values'])" -ne "[variables('skippedOperations')]") {
-        $problems.Add("The event hookup must filter data.operationName with [variables('skippedOperations')].")
+    $wanted = @{
+        'data.operationName' = "[variables('skippedOperations')]"   # machine noise and tag writes
+        'data.claims.appid'  = "[parameters('clientId')]"            # the tagger's own writes
     }
-    if (-not ($filters | Where-Object { $_['key'] -eq 'data.claims.appid' })) {
-        $problems.Add("The event hookup must leave out the tagger's own writes (filter on data.claims.appid).")
+    foreach ($key in $wanted.psbase.Keys) {
+        $filter = @($filters | Where-Object { $_['key'] -eq $key })
+        $values = if ($filter.Count -eq 1) { @($filter[0]['values']) -join ',' } else { '' }
+        if ($filter.Count -ne 1 -or $filter[0]['operatorType'] -ne 'StringNotIn' -or $values -ne $wanted[$key]) {
+            $problems.Add("The event hookup must have one filter: StringNotIn on $key with $($wanted[$key]).")
+        }
+    }
+    if ("$($hookups[0]['properties']['filter']['includedEventTypes'])" -ne 'Microsoft.Resources.ResourceWriteSuccess') {
+        $problems.Add('The event hookup must take only Microsoft.Resources.ResourceWriteSuccess events.')
     }
 }
 

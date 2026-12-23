@@ -128,10 +128,15 @@ else {
 Say "subscription: $($account.name)"
 Say "tagger group: $ResourceGroupName   test group: $testGroup   region: $Location"
 
+# The proof makes its own two groups and removes them at the end. It never touches a group that is already there.
+foreach ($group in $ResourceGroupName, $testGroup) {
+    if ((Invoke-AzText group exists --name $group) -eq 'true') {
+        throw "Resource group '$group' already exists. The proof removes the groups it uses, so give it a name that is not in use: -ResourceGroupName <new name>."
+    }
+}
 $existingTopics = @(Invoke-Az eventgrid system-topic list --query "[?topicType=='Microsoft.Resources.Subscriptions'].id" -o json)
-$foreignTopics = @($existingTopics | Where-Object { $_ -notmatch "/resourceGroups/$([regex]::Escape($ResourceGroupName))/" })
-if ($foreignTopics.Count -gt 0) {
-    throw "This subscription already has an Event Grid system topic for itself: $($foreignTopics -join ', '). Azure allows one. See 'What the subscription needs first' in README.md."
+if ($existingTopics.Count -gt 0) {
+    throw "This subscription already has an Event Grid system topic for itself: $($existingTopics -join ', '). Azure allows one, so the tagger cannot be deployed here. See 'What the subscription needs first' in README.md."
 }
 
 $graphState = Invoke-AzText provider show --namespace Microsoft.ResourceGraph --query registrationState -o tsv

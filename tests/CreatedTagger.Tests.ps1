@@ -151,12 +151,56 @@ Describe 'CreatedTagger (runs every five minutes)' {
             $query | Should -Not -Match 'resourcegroups'''
         }
 
+        It 'it should ask for the newest "Create" record per resource, only where a Created tag is missing, with the id column paging needs' {
+            Start-TestTimer
+
+            $query = $FakeAzure.GraphCalls[0].Query
+            $query | Should -Match 'summarize arg_max\(changeTime, id,'
+            $query | Should -Match 'where not\(hasCreatedOn\) or \(creatorKnown and not\(hasCreatedBy\)\)'
+            $query | Should -Match '\| project id, targetResourceId,'
+            $query | Should -Match "endswith '/databases/master'"
+        }
+
         It 'the tagger should sign in as its own managed identity' {
             Start-TestTimer
 
             $FakeAzure.SignIns.Count | Should -Be 1
             $FakeAzure.SignIns[0].Identity | Should -BeTrue
             $FakeAzure.SignIns[0].AccountId | Should -Be 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        }
+    }
+
+    Context 'When the resource already has a tag named Keys or Count' {
+        It 'I should see the first CreatedBy kept' {
+            Set-FakeTags $StorageId @{ Keys = 'x'; CreatedBy = 'first@example.com' }
+            $FakeAzure.GraphPages = @(, @(New-ChangeRecord -ResourceId $StorageId -ChangedBy 'pat@example.com'))
+
+            Start-TestTimer
+
+            $tags = Get-FakeTags $StorageId
+            $tags['CreatedBy'] | Should -Be 'first@example.com'
+            $tags['CreatedOn'] | Should -Be '2026-12-22T17:30:15Z'
+        }
+
+        It 'I should still see the Created tags when a tag is named Count' {
+            Set-FakeTags $StorageId @{ Count = '7' }
+            $FakeAzure.GraphPages = @(, @(New-ChangeRecord -ResourceId $StorageId))
+
+            Start-TestTimer
+
+            (Get-FakeTags $StorageId)['CreatedBy'] | Should -Be 'pat@example.com'
+        }
+    }
+
+    Context 'When a change record is for a SQL server''s master database (Azure allows no tags on it)' {
+        It 'I should see nothing tagged and the run should not fail' {
+            $master = "/subscriptions/$Subscription/resourceGroups/rg-demo/providers/Microsoft.Sql/servers/sql1/databases/master"
+            $FakeAzure.FailWritesFor = @($master.ToLowerInvariant())
+            $FakeAzure.GraphPages = @(, @(New-ChangeRecord -ResourceId $master))
+
+            { Start-TestTimer } | Should -Not -Throw
+
+            $FakeAzure.Writes.Count | Should -Be 0
         }
     }
 

@@ -90,13 +90,13 @@ From a copy of this repo on your machine:
 az deployment sub create --name autotagger --location centralus --template-file azuredeploy.json
 ```
 
-To pick your own resource group name, add `--parameters resourceGroupName=rg-my-tagger`.
+To pick your own resource group name, add `--parameters resourceGroupName=rg-my-tagger`. Use a group that holds only the tagger: the deploy sets that group's tags, and the uninstall script deletes the whole group.
 
 Running the same deploy again is safe. It changes nothing that is already right.
 
 ### Prove it works
 
-This script deploys the tagger, makes two test storage accounts, checks every tag, deploys a second time, and removes everything it made. It prints PASS or FAIL for each check. It takes 40 to 60 minutes. It needs PowerShell 7.4 or newer and the Azure CLI.
+This script deploys the tagger into a new resource group, makes two test storage accounts, checks every tag, deploys a second time, and removes everything it made. It refuses to start if the group it would use already exists, or if the subscription already has a tagger. It prints PASS or FAIL for each check. It takes 40 to 60 minutes. It needs PowerShell 7.4 or newer and the Azure CLI.
 
 ```bash
 pwsh ./scripts/prove.ps1 -Location centralus
@@ -126,6 +126,9 @@ pwsh ./scripts/uninstall.ps1 -ResourceGroupName rg-autotagger
 
 This removes the tagger's five role assignments and its resource group. Tags already written on your resources stay.
 
+- The script stops if the group is not the tagger's. If the group holds anything else, it lists it and asks first.
+- If you deleted the group by hand instead, the tagger's two role assignments on the subscription stay behind. They show as "Identity not found" under **Access control (IAM)** on the subscription. Remove them there.
+
 ### Change what gets tagged
 
 1. Edit the lists at the top of [src/Modules/TagRules/TagRules.psm1](src/Modules/TagRules/TagRules.psm1). Example: add a resource type to `IncludedTypes`.
@@ -148,7 +151,7 @@ This removes the tagger's five role assignments and its resource group. Tags alr
    pwsh ./scripts/check-template.ps1
    ```
 
-4. Open a pull request. GitHub runs the same four steps. Red means do not merge.
+4. Open a pull request. GitHub runs the tests and the two checks. Red means do not merge.
 5. After the merge, deploy again the same way you did the first time.
 
 ### Use your own copy of this repo
@@ -177,6 +180,7 @@ When you deploy from a link (`--template-uri` or the button), the template uses 
 
 - Tags you already have are kept. Example: a resource with `keep=me` still has `keep=me` after the tagger runs.
 - Only the [resource types below](#resource-types-that-get-tags) get tags. Resource groups themselves do not.
+- Whoever made the change is named, however they got their access. Example: a person whose access comes through a group is named the same as a person with their own role.
 - The tagger's own tag writes do not count as a change.
 - Machine noise is skipped. Example: a backup job or a patch run does not change `LastModifiedBy`. The full list is `SkippedOperations` in [TagRules.psm1](src/Modules/TagRules/TagRules.psm1).
 - If two events arrive out of order, the newer one wins. `LastModifiedOn` never goes back.
@@ -189,7 +193,7 @@ When you deploy from a link (`--template-uri` or the button), the template uses 
 | | | |
 |---|---|---|
 | Virtual machines | Virtual machine scale sets | Storage accounts |
-| SQL servers | SQL databases | Key vaults |
+| SQL servers | SQL databases (not `master`) | Key vaults |
 | Virtual networks | Network security groups | Public IP addresses |
 | Load balancers | Application gateways | Traffic Manager profiles |
 | Web and function apps | App Service plans | Kubernetes clusters (AKS) |
@@ -199,7 +203,7 @@ When you deploy from a link (`--template-uri` or the button), the template uses 
 | Data factories | Logic apps | Machine Learning workspaces |
 | Application Insights | Automation accounts | Recovery Services vaults |
 
-The exact type names are `IncludedTypes` in [TagRules.psm1](src/Modules/TagRules/TagRules.psm1).
+The exact type names are `IncludedTypes` in [TagRules.psm1](src/Modules/TagRules/TagRules.psm1). A SQL server's `master` database is left out because Azure allows no tags on it.
 
 ### What the subscription needs first
 
@@ -250,7 +254,7 @@ Everything sits in the tagger's resource group. `<id>` is a short code made from
 
 | Setting | Default | What it does |
 |---|---|---|
-| `resourceGroupName` | `rg-autotagger` | Name of the tagger's resource group. Made if missing. |
+| `resourceGroupName` | `rg-autotagger` | A resource group for the tagger and nothing else. Made if missing. |
 | `location` | The deploy's region | Region for everything. Must have Flex Consumption. |
 | `packageUri` | empty | Link to the code zip. Empty means: the zip next to the template, or the one on `main` when you deploy from a local file. |
 
@@ -297,6 +301,8 @@ On Flex Consumption the app does not download PowerShell modules for you. So the
 
 - `CreatedTagger` looks back 24 hours. A resource made more than 24 hours before the tagger's first run gets `LastModifiedBy` and `LastModifiedOn` at its next change, but no `Created` tags.
 - One copy per subscription, because Azure allows one Event Grid system topic per subscription.
+- Times are kept to the second. If two people change one resource in the same second, either one may be the one recorded.
+- A resource that refuses tag writes (example: one with a read-only lock) makes the 5-minute run show as failed until the resource is 24 hours old. Other resources are still tagged.
 - No private network. See [What the subscription needs first](#what-the-subscription-needs-first).
 
 ## Sources (Microsoft Learn)
@@ -320,6 +326,9 @@ On Flex Consumption the app does not download PowerShell modules for you. So the
 | A template that deploys to a subscription | [Subscription deployments](https://learn.microsoft.com/azure/azure-resource-manager/templates/deploy-to-subscription) |
 | The button | [Deploy to Azure button](https://learn.microsoft.com/azure/azure-resource-manager/templates/deploy-to-azure-button) |
 | Which resource providers a deploy registers for you | [Azure resource providers and types](https://learn.microsoft.com/azure/azure-resource-manager/management/resource-providers-and-types#register-resource-provider) |
+| Role assignment names built from scope, identity and role | [Troubleshoot Azure RBAC: Azure role assignments](https://learn.microsoft.com/azure/role-based-access-control/troubleshooting#azure-role-assignments) |
+| Role assignments stay behind when an identity is deleted | [Managed identity best practices: maintenance](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/managed-identity-best-practice-recommendations#maintenance) |
+| The `master` database cannot hold tags | [Tag support: Microsoft.Sql](https://learn.microsoft.com/azure/azure-resource-manager/management/tag-support#microsoftsql) |
 | Role assignments in a template | [Assign Azure roles using templates](https://learn.microsoft.com/azure/role-based-access-control/role-assignments-template) |
 | The 10-minute wait | [Troubleshoot Azure RBAC](https://learn.microsoft.com/azure/role-based-access-control/troubleshooting) |
 | Tag limits | [Tag limitations](https://learn.microsoft.com/azure/azure-resource-manager/management/tag-resources#limitations) |

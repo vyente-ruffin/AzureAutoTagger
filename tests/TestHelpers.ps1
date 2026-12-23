@@ -71,7 +71,7 @@ function Install-FakeAzure {
         }
         $dictionary = [System.Collections.Generic.Dictionary[string, string]]::new()
         $stored = $global:FakeAzure.Tags[$key]
-        if ($stored) { foreach ($name in $stored.Keys) { $dictionary[$name] = [string]$stored[$name] } }
+        if ($stored) { foreach ($pair in $stored.GetEnumerator()) { $dictionary[$pair.Key] = [string]$pair.Value } }
         [pscustomobject]@{ Properties = [pscustomobject]@{ TagsProperty = $dictionary } }
     }
     Mock -ModuleName TagRules Update-AzTag {

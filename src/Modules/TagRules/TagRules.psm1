@@ -65,8 +65,12 @@ $script:IncludedTypes = @(
     'Microsoft.RecoveryServices/vaults'
 )
 
-# An event that names its caller type is tagged only for these.
-$script:AllowedCallerTypes = @('User', 'ServicePrincipal', 'ManagedIdentity')
+# Resources of a listed type that Azure will not let anyone tag.
+# "The Master database doesn't support tags":
+# https://learn.microsoft.com/azure/azure-resource-manager/management/tag-support#microsoftsql
+$script:CannotHoldTagsPatterns = @(
+    '/providers/Microsoft\.Sql/servers/[^/]+/databases/master$'
+)
 
 $script:EmailClaim = 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress'
 
@@ -87,7 +91,6 @@ function Get-TagRules {
         SkippedOperations        = $script:SkippedOperations
         SkippedOperationPatterns = $script:SkippedOperationPatterns
         IncludedTypes            = $script:IncludedTypes
-        AllowedCallerTypes       = $script:AllowedCallerTypes
         LookBackHours            = $script:LookBackHours
     }
 }
@@ -145,6 +148,15 @@ function Get-ResourceTypeFromId {
     if ($parts.Count -lt 3 -or $parts.Count % 2 -eq 0) { return $null }
     $types = for ($i = 1; $i -lt $parts.Count; $i += 2) { $parts[$i] }
     "$($parts[0])/$($types -join '/')"
+}
+
+function Test-CannotHoldTags {
+    <# True for the few resources of a listed type that Azure will not let anyone tag. #>
+    param([string]$ResourceId)
+    foreach ($pattern in $script:CannotHoldTagsPatterns) {
+        if ($ResourceId -match $pattern) { return $true }
+    }
+    $false
 }
 
 function Test-SkippedOperation {
@@ -206,7 +218,8 @@ function Get-CurrentTags {
     $tags = @{}
     $dictionary = Get-Value $found @('Properties', 'TagsProperty')
     if ($dictionary) {
-        foreach ($name in @($dictionary.Keys)) { $tags[$name] = $dictionary[$name] }
+        # GetEnumerator, not .Keys: a tag named "Keys" would answer .Keys with its own value.
+        foreach ($pair in $dictionary.GetEnumerator()) { $tags[$pair.Key] = $pair.Value }
     }
     , $tags
 }
@@ -232,7 +245,8 @@ function Test-TagRoom {
         if ($type -eq $ResourceType) { $limit = $script:LowerTagLimits[$type] }
     }
     $added = @($New.Keys | Where-Object { -not $Current.ContainsKey($_) }).Count
-    ($Current.Count + $added) -le $limit
+    # .psbase.Count, not .Count: a tag named "Count" would answer .Count with its own value.
+    ($Current.psbase.Count + $added) -le $limit
 }
 
 function Write-ResourceTags {
@@ -263,14 +277,13 @@ function Invoke-AutoTagger {
         Write-Host "AutoTagger: skipped, the operation is on the skip list. $where"
         return
     }
-    $callerType = [string](Get-Value $data @('authorization', 'evidence', 'principalType'))
-    if ($callerType -and $callerType -notin $script:AllowedCallerTypes) {
-        Write-Host "AutoTagger: skipped, caller type '$callerType' is not tagged. $where"
-        return
-    }
     $resourceType = Get-ResourceTypeFromId $resourceId
     if (-not $resourceType -or $resourceType -notin $script:IncludedTypes) {
         Write-Host "AutoTagger: skipped, the resource type is not on the list. $where"
+        return
+    }
+    if (Test-CannotHoldTags $resourceId) {
+        Write-Host "AutoTagger: skipped, Azure does not allow tags on this resource. $where"
         return
     }
     $who = Get-EventCaller (Get-Value $data @('claims'))
@@ -325,6 +338,7 @@ resourcechanges
 | extend changeTime = todatetime(properties.changeAttributes.timestamp), changeType = tostring(properties.changeType), targetResourceId = tostring(properties.targetResourceId), targetResourceType = tolower(tostring(properties.targetResourceType)), changedBy = tostring(properties.changeAttributes.changedBy)
 | where changeType == 'Create' and changeTime > ago($($script:LookBackHours)h)
 | where targetResourceType in ($types)
+| where not(targetResourceType == 'microsoft.sql/servers/databases' and targetResourceId endswith '/databases/master')
 | extend resourceKey = tolower(targetResourceId)
 | summarize arg_max(changeTime, id, targetResourceId, targetResourceType, changedBy) by resourceKey
 | join kind=inner (resources | project resourceKey = tolower(id), tags) on resourceKey
@@ -375,6 +389,7 @@ function Invoke-CreatedTagger {
         try {
             $resourceType = Get-ResourceTypeFromId $resourceId
             if (-not $resourceType -or $resourceType -notin $script:IncludedTypes) { continue }
+            if (Test-CannotHoldTags $resourceId) { continue }
             $when = ConvertTo-UtcStamp (Get-Value $row @('changeTime'))
             if (-not $when) {
                 Write-Warning "CreatedTagger: no tags written, the change record has no usable time. $where"

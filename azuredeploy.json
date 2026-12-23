@@ -9,7 +9,7 @@
       "type": "string",
       "defaultValue": "rg-autotagger",
       "metadata": {
-        "description": "Resource group that holds the tagger. It is made if it does not exist."
+        "description": "Resource group for the tagger and nothing else. It is made if it does not exist. The deploy sets this group's tags, and the uninstall script deletes the whole group."
       }
     },
     "location": {
@@ -36,8 +36,7 @@
     "packageUri": "[if(empty(parameters('packageUri')), variables('siblingPackageUri'), parameters('packageUri'))]",
     "readerRoleId": "acdd72a7-3385-48ef-bd42-f606fba81ae7",
     "tagContributorRoleId": "4a9ae827-6dc8-4573-8ac7-8239d42aa03f",
-    "readerAssignmentName": "[guid(subscription().id, variables('identityId'), variables('readerRoleId'))]",
-    "tagContributorAssignmentName": "[guid(subscription().id, variables('identityId'), variables('tagContributorRoleId'))]"
+    "rolesDeploymentName": "[concat('autotagger-roles-', parameters('location'))]"
   },
   "resources": [
     {
@@ -103,31 +102,71 @@
       }
     },
     {
-      "type": "Microsoft.Authorization/roleAssignments",
-      "apiVersion": "2022-04-01",
-      "name": "[variables('readerAssignmentName')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2022-09-01",
+      "name": "[variables('rolesDeploymentName')]",
+      "location": "[parameters('location')]",
       "dependsOn": [
         "autotagger-identity"
       ],
       "properties": {
-        "description": "AzureAutoTagger reads resources and change records.",
-        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('readerRoleId'))]",
-        "principalId": "[reference('autotagger-identity').outputs.principalId.value]",
-        "principalType": "ServicePrincipal"
-      }
-    },
-    {
-      "type": "Microsoft.Authorization/roleAssignments",
-      "apiVersion": "2022-04-01",
-      "name": "[variables('tagContributorAssignmentName')]",
-      "dependsOn": [
-        "autotagger-identity"
-      ],
-      "properties": {
-        "description": "AzureAutoTagger writes tags.",
-        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('tagContributorRoleId'))]",
-        "principalId": "[reference('autotagger-identity').outputs.principalId.value]",
-        "principalType": "ServicePrincipal"
+        "mode": "Incremental",
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "parameters": {
+          "principalId": {
+            "value": "[reference('autotagger-identity').outputs.principalId.value]"
+          },
+          "readerRoleId": {
+            "value": "[variables('readerRoleId')]"
+          },
+          "tagContributorRoleId": {
+            "value": "[variables('tagContributorRoleId')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "The tagger identity's principal ID. It is part of each role assignment's name, as Microsoft recommends, so a new identity never collides with an old assignment."
+              }
+            },
+            "readerRoleId": {
+              "type": "string"
+            },
+            "tagContributorRoleId": {
+              "type": "string"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(subscription().id, parameters('principalId'), parameters('readerRoleId'))]",
+              "properties": {
+                "description": "AzureAutoTagger reads resources and change records.",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', parameters('readerRoleId'))]",
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal"
+              }
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(subscription().id, parameters('principalId'), parameters('tagContributorRoleId'))]",
+              "properties": {
+                "description": "AzureAutoTagger writes tags.",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', parameters('tagContributorRoleId'))]",
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal"
+              }
+            }
+          ]
+        }
       }
     },
     {
@@ -137,8 +176,7 @@
       "resourceGroup": "[parameters('resourceGroupName')]",
       "dependsOn": [
         "autotagger-identity",
-        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', variables('readerAssignmentName'))]",
-        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', variables('tagContributorAssignmentName'))]"
+        "[variables('rolesDeploymentName')]"
       ],
       "properties": {
         "mode": "Incremental",
@@ -256,7 +294,7 @@
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
               "scope": "[concat('Microsoft.Storage/storageAccounts/', variables('storageName'))]",
-              "name": "[guid(variables('storageId'), variables('identityId'), variables('storageRoleIds')[copyIndex()])]",
+              "name": "[guid(variables('storageId'), parameters('principalId'), variables('storageRoleIds')[copyIndex()])]",
               "copy": {
                 "name": "storageRoles",
                 "count": "[length(variables('storageRoleIds'))]"
@@ -499,8 +537,8 @@
     "roleAssignmentsToRemoveOnUninstall": {
       "type": "array",
       "value": [
-        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', variables('readerAssignmentName'))]",
-        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', variables('tagContributorAssignmentName'))]"
+        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', guid(subscription().id, reference('autotagger-identity').outputs.principalId.value, variables('readerRoleId')))]",
+        "[subscriptionResourceId('Microsoft.Authorization/roleAssignments', guid(subscription().id, reference('autotagger-identity').outputs.principalId.value, variables('tagContributorRoleId')))]"
       ]
     }
   }
