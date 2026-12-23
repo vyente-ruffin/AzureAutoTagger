@@ -43,3 +43,40 @@
   - NOT RUN YET: the full proof (`scripts/prove.ps1`): code running on Flex Consumption, a real event reaching `AutoTagger`, the timer, the four tags on a real resource, and the deploy from the GitHub link. It needs a subscription where storage can be reached, and the branch on GitHub.
   - NOT RUN YET: the GitHub checks, because the branch is not on GitHub yet.
 - **Where:** Lab resource groups `rg-autotagger-20261222` and `rg-autotagger-test-20261222` (to be removed after the proof).
+
+### 2026-12-22
+- **Change:** Applied what an independent review found. The review was a second agent that only reads the work and tries to break it. Its verdict on the first build was "not ready".
+- **Why:** It found real defects that the 54 tests did not catch. Each one could make a deploy in a new subscription fail, or put a wrong tag on a resource.
+- **How:**
+  - **People whose access comes through a group are now tagged.** The old script skipped every event whose `principalType` was not User, ServicePrincipal or ManagedIdentity, and the first build copied that rule. A person who gets access from a group shows up as `Group`, so that person never got `LastModifiedBy`. Now the caller is read from the event's name, email or app ID, and the event is skipped only when all three are missing. This is a change from how the old script behaved. Reading, not proven on a real event: Learn does not describe the event's `evidence` block; its field names match a role assignment's, where `principalType` can be `Group`. Source: [Understand Azure role assignments](https://learn.microsoft.com/azure/role-based-access-control/role-assignments#role-assignment).
+  - **A SQL server's `master` database is left out**, in the event function, the timer function and the timer's query. Azure allows no tags on it, so every 5-minute run would have shown as failed for a day after a SQL server was made. Source: [Tag support: Microsoft.Sql](https://learn.microsoft.com/azure/azure-resource-manager/management/tag-support#microsoftsql).
+  - **A resource that already has a tag named `Keys` or `Count` is handled.** Before, a tag named `Keys` let `CreatedBy` be replaced and let an older event win; a tag named `Count` made the tagger think the resource was full.
+  - **Role assignment names are now built from the scope, the identity's own ID and the role**, as Microsoft recommends. Before, they were built from the identity's name. After someone deleted the tagger's resource group by hand, a new deploy would have tried to change the old role assignments, which Azure refuses. The two subscription-level role assignments moved into a nested step named `autotagger-roles-<location>` so the identity's ID is known when the names are made. Sources: [Troubleshoot Azure RBAC](https://learn.microsoft.com/azure/role-based-access-control/troubleshooting#azure-role-assignments), [Managed identity best practices](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/managed-identity-best-practice-recommendations#maintenance).
+  - **`scripts/uninstall.ps1` is safer.** It removes only the tagger identity's role assignments, shows how many resources the group holds, and with `-Yes` refuses a group that holds anything that is not the tagger's.
+  - **`scripts/prove.ps1` is safer.** It refuses to start if either of its two resource groups already exists, or if the subscription already has an Event Grid system topic for itself. It can no longer remove a tagger that is in use.
+  - **`scripts/check-template.ps1` is stricter.** The two event filters must be exactly "not in" with the right values. Before, it only checked that a filter existed.
+  - **`scripts/check-package.ps1` is stricter.** Each Azure module in the zip must have its manifest file.
+  - **Tests:** 65 (was 54). New ones: access through a group, the `master` database, tags named `Keys`, `Count` and `Values`, one tag write for a repeated event, and the shape of the timer's query.
+  - **Not changed, written down as limits in the README:** two changes to one resource in the same second can be recorded in either order; a resource that refuses tag writes makes the 5-minute run show as failed until the resource is a day old. Kept as approved: five role assignments, though Storage Blob Data Owner already covers Storage Blob Data Contributor.
+  - **Known gap in the proof:** check 4 shows that the tagger does not set itself off again. It does not show which of the two guards did the stopping (the Event Grid filter or the code).
+- **Where:** `src/Modules/TagRules/TagRules.psm1`, `tests/`, `azuredeploy.json`, `scripts/uninstall.ps1`, `scripts/prove.ps1`, `scripts/check-template.ps1`, `scripts/check-package.ps1`, `README.md`, `released-package.zip` (rebuilt).
+
+### 2026-12-22
+- **Change:** Recorded what is proven and what is not, after the review changes.
+- **Why:** Nothing is called done without script output that shows PASS or FAIL.
+- **How:**
+  - PASS: 65 of 65 rule tests (`scripts/run-tests.ps1`).
+  - PASS: 9 of 9 new deliberate breaks in the rules were caught by the tests (run on a scratch copy). Example: putting the `Group` skip back made a test fail.
+  - PASS: `scripts/check-package.ps1` (it failed first, because the zip was older than the code; it passed after `scripts/build-package.ps1`).
+  - PASS: `scripts/check-template.ps1`. Three templates broken on purpose each gave FAIL: wrong filter operator, wrong filter value, one skipped operation missing.
+  - PASS: Azure accepted the full new template in the lab subscription (`az deployment sub validate`), and accepted the proof script's own argument lists.
+  - PASS: A lab deploy of the new template without the code step and the event hookup: 102 seconds, five role assignments, seven resources.
+  - PASS: The same lab deploy a second time: 70 seconds, still five role assignments, seven resources, one system topic. Nothing doubled.
+  - PASS: Deleted the tagger's resource group by hand, then deployed again: 69 seconds, a new identity, five role assignments for it. The two subscription-level role assignments of the deleted identity stayed behind, as the README says they will, and were removed by hand.
+  - PASS: `scripts/uninstall.ps1 -Yes` ran for real twice in the lab. Each time it removed five role assignments and the resource group.
+  - PASS: The timer's real query, all 30 types, run against the lab's Resource Graph: 1 second, 27 rows for 24 hours, with the columns the code reads. With a small page size it returned a "next page" token.
+  - FAIL (unchanged): Putting the code in the lab function app. The lab has a policy that turns off public network access on every storage account, so the app cannot reach its own storage. This is the storage case in the README under "What the subscription needs first".
+  - NOT RUN YET: the full proof (`scripts/prove.ps1`), PASS checks 0 to 4, 13 and 14: code running on Flex Consumption, the Azure modules loading there, a real event reaching `AutoTagger`, the timer, the four tags on a real resource, and the deploy from the GitHub link. It needs a subscription where a storage account can stay reachable.
+  - NOT PROVEN, first places to look if a full deploy fails: the code step runs right after the storage role assignments, which can take minutes to work (possible 403 on a first deploy); the event hookup is made right after the code step, with no wait.
+  - Lab left clean: both resource groups, every role assignment and the deployment records made for these checks are removed.
+- **Where:** Lab subscription, central US. Nothing from these checks is left there.
